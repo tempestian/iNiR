@@ -1787,24 +1787,12 @@ apply_niri_app_environment() {
 
 apply_gpu_policy() {
     # Pin Qt/Mesa to the iGPU on hybrid laptops so the dGPU can stay in
-    # runtime PM suspend.  Coupled to resources.monitorGpu (Settings UI):
-    # only fires when the user disabled GPU monitoring.  See #106, #136.
+    # runtime PM suspend and Wayland EGL/VAAPI never deadlocks on NVIDIA.
     # Hard opt-out: INIR_GPU_FORCE_DEFAULT=1.
     [[ "${INIR_GPU_FORCE_DEFAULT:-0}" == "1" ]] && return
 
-    local monitor_gpu="true"
-    if command -v jq >/dev/null 2>&1; then
-        local _gpu_cfg
-        _gpu_cfg="$(inir_config_file 2>/dev/null)"
-        if [[ -n "$_gpu_cfg" && -f "$_gpu_cfg" ]]; then
-            monitor_gpu="$(jq -r '.resources.monitorGpu | if . == null then true else . end' "$_gpu_cfg" 2>/dev/null || true)"
-            [[ -z "$monitor_gpu" ]] && monitor_gpu="true"
-        fi
-    fi
-    [[ "$monitor_gpu" == "true" ]] && return
-
     # Hybrid detection via DRM boot_vga (1=iGPU primary, 0=dGPU secondary).
-    local igpu_pci="" has_dgpu=""
+    local igpu_pci="" igpu_vendor="" has_dgpu=""
     local card bvga_file boot_vga dev_link
     for card in /sys/class/drm/card*; do
         [[ -d "$card" ]] || continue
@@ -1814,6 +1802,7 @@ apply_gpu_policy() {
         if [[ "$boot_vga" == "1" && -z "$igpu_pci" ]]; then
             dev_link=$(readlink -f "${card}/device" 2>/dev/null)
             igpu_pci=$(printf '%s\n' "$dev_link" | grep -oE '[0-9a-f]{4}:[0-9a-f]{2}:[0-9a-f]{2}\.[0-9a-f]' | tail -1)
+            igpu_vendor=$(cat "${card}/device/vendor" 2>/dev/null || true)
         elif [[ "$boot_vga" == "0" ]]; then
             has_dgpu=1
         fi
@@ -1824,6 +1813,57 @@ apply_gpu_policy() {
     # marker to remove shell-only GPU policy before starting user applications,
     # so Steam/Wine/compute workloads retain the user's normal GPU selection.
     local _gpu_policy_vars=""
+
+    # Always isolate the shell's own Wayland EGL, VAAPI, CUDA, and Qt render
+    # loop from the dGPU on hybrid laptops (does not interfere with nvidia-smi).
+    if [[ -z "${__EGL_VENDOR_LIBRARY_FILENAMES:-}" ]]; then
+        local _mesa_egl=""
+        for _mesa_egl in \
+            /run/opengl-driver/share/glvnd/egl_vendor.d/50_mesa.json \
+            /usr/share/glvnd/egl_vendor.d/50_mesa.json; do
+            if [[ -f "$_mesa_egl" ]]; then
+                export __EGL_VENDOR_LIBRARY_FILENAMES="$_mesa_egl"
+                _gpu_policy_vars+=" __EGL_VENDOR_LIBRARY_FILENAMES"
+                break
+            fi
+        done
+    fi
+    if [[ -z "${LIBVA_DRIVER_NAME:-}" ]]; then
+        case "$igpu_vendor" in
+            0x1002)
+                export LIBVA_DRIVER_NAME=radeonsi
+                _gpu_policy_vars+=" LIBVA_DRIVER_NAME"
+                ;;
+            0x8086)
+                export LIBVA_DRIVER_NAME=iHD
+                _gpu_policy_vars+=" LIBVA_DRIVER_NAME"
+                ;;
+        esac
+    fi
+    if [[ -z "${CUDA_VISIBLE_DEVICES+x}" ]]; then
+        export CUDA_VISIBLE_DEVICES=""
+        _gpu_policy_vars+=" CUDA_VISIBLE_DEVICES"
+    fi
+    if [[ -z "${QSG_RENDER_LOOP:-}" ]]; then
+        export QSG_RENDER_LOOP=basic
+        _gpu_policy_vars+=" QSG_RENDER_LOOP"
+    fi
+
+    local monitor_gpu="true"
+    if command -v jq >/dev/null 2>&1; then
+        local _gpu_cfg
+        _gpu_cfg="$(inir_config_file 2>/dev/null)"
+        if [[ -n "$_gpu_cfg" && -f "$_gpu_cfg" ]]; then
+            monitor_gpu="$(jq -r '.resources.monitorGpu | if . == null then true else . end' "$_gpu_cfg" 2>/dev/null || true)"
+            [[ -z "$monitor_gpu" ]] && monitor_gpu="true"
+        fi
+    fi
+    if [[ "$monitor_gpu" == "true" ]]; then
+        if [[ -n "$_gpu_policy_vars" ]]; then
+            export INIR_SHELL_GPU_POLICY_VARS="${_gpu_policy_vars# }"
+        fi
+        return
+    fi
 
     # Vulkan loader: skip NVIDIA's ICD entirely (loader 1.3.207+).  Without
     # this the loader dlopens libnvidia-* during enumeration, which is what

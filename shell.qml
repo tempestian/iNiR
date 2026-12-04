@@ -6,7 +6,7 @@
 //@ pragma DefaultEnv QT_LOGGING_RULES=quickshell.dbus.properties=false;quickshell.dbus.objectmanager.warning=false;qt.qpa.wayland.textinput.warning=false
 //@ pragma Env QT_QUICK_CONTROLS_STYLE=Basic
 //@ pragma Env QT_QUICK_FLICKABLE_WHEEL_DECELERATION=10000
-//@ pragma Env QSG_RENDER_LOOP=threaded
+//@ pragma DefaultEnv QSG_RENDER_LOOP=basic
 //@ pragma DefaultEnv QS_DROP_EXPENSIVE_FONTS=1
 // Launcher keeps QT_SCALE_FACTOR=1; shell scaling lives in appearance.typography.sizeScale
 // Web apps (sidebar): logins like Discord's need third-party cookies

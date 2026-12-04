@@ -70,12 +70,14 @@
       QT_SCALE_FACTOR_ROUNDING_POLICY = "RoundPreferFloor";
       QT_LOGGING_RULES = "quickshell.dbus.properties=false;quickshell.dbus.objectmanager.warning=false;qt.qml.settings.warning=false;qt.core.qsettings.warning=false;kf.xmlgui=false;kf.coreaddons=false;kf.config.core=false;kf.iconthemes=false;qt.qpa.wayland.textinput.warning=false";
       QS_DISABLE_CRASH_HANDLER = "1";
+      QSG_RENDER_LOOP = "basic";
     };
     startLimitIntervalSec = 30;
     startLimitBurst = 3;
     serviceConfig = {
       Type = "dbus";
       BusName = "org.kde.StatusNotifierWatcher";
+      UnsetEnvironment = "NVD_BACKEND";
       ExecStart = "${lib.getExe cfg.package} run --session";
       ExecStopPost = "-${lib.getExe cfg.package} cleanup-orphans";
       SuccessExitStatus = 143;
